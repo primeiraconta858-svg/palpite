@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Palpite da Galera</title>
+<style>
+:root{--bg:#0b1220;--card:#141e33;--line:#26344f;--txt:#eef3ff;--mut:#93a3c0;--green:#2ee59d;--gold:#ffc857;--red:#ff6b7a}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:radial-gradient(circle at top,#17294a,var(--bg) 55%);min-height:100vh;color:var(--txt)}
+header,main{max-width:760px;margin:auto;padding:16px}
+header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+h1{font-size:1.35rem;margin:0}h1 span{color:var(--green)}
+h2{font-size:1.1rem;margin:20px 0 10px}
+nav{display:flex;gap:8px;max-width:760px;margin:auto;padding:0 16px;overflow-x:auto}
+button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:10px 14px;cursor:pointer;background:var(--green);color:#06251a}
+button.sec{background:var(--line);color:var(--txt)}button.danger{background:var(--red);color:#2b0509}
+button:disabled{opacity:.4;cursor:not-allowed}
+nav button{background:var(--card);color:var(--mut);white-space:nowrap}
+nav button.on{background:var(--green);color:#06251a}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
+input,textarea,select{font:inherit;width:100%;background:#0d1628;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px;margin:4px 0 10px}
+label{font-size:.85rem;color:var(--mut)}
+.mut{color:var(--mut);font-size:.85rem}.gold{color:var(--gold);font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:1;min-width:90px}
+.teams{font-size:1.15rem;font-weight:800;text-align:center;margin:10px 0}
+.odd{background:#0d1628;color:var(--txt);border:2px solid var(--line)}
+.odd b{display:block;color:var(--gold);font-size:1.2rem}.odd.sel{border-color:var(--green)}
+.tag{display:inline-block;padding:3px 9px;border-radius:99px;background:var(--line);font-size:.75rem;font-weight:700}
+img{max-width:100%;border-radius:12px;margin-top:8px}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px 4px;border-bottom:1px solid var(--line);font-size:.92rem}
+.warn{border-color:var(--gold)}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--txt);color:#111;padding:10px 16px;border-radius:10px;display:none;width:max-content;max-width:90%}
+</style>
+</head>
+<body>
+<header><h1>⚽ Palpite da <span>Galera</span></h1><div id="who" class="row"></div></header>
+<nav id="nav"></nav>
+<main id="app"></main>
+<div id="toast"></div>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
+import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,updateProfile} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
+import {getFirestore,collection,doc,getDoc,getDocs,setDoc,addDoc,deleteDoc,onSnapshot,query,where,runTransaction,Timestamp,increment} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
+
+const app=initializeApp({apiKey:"AIzaSyAVaDgfNZ_fuVCkczNkGZljMUkddzePngo",authDomain:"lance-final-c7a26.firebaseapp.com",projectId:"lance-final-c7a26",storageBucket:"lance-final-c7a26.firebasestorage.app",messagingSenderId:"361666704840",appId:"1:361666704840:web:2375e3e61a461e0743bcfd"});
+const auth=getAuth(app), fs=getFirestore(app);
+const CLOSE=10*60*1000;
+let db={games:[],bets:[],news:[],rank:[],odd:2.5}, user=null, admin=false, uid=null;
+let tab='apostar', mode='entrar', pick={}, busy=false;
+const $=id=>document.getElementById(id);
+const val=id=>$(id).value.trim();
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=n=>Number(n).toLocaleString('pt-BR',{maximumFractionDigits:2})+' 🪙';
+const when=t=>new Date(t).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'});
+let tt;function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',4500)}
+
+const err=e=>{console.error(e);toast(e.code==='permission-denied'?'O banco recusou. Atualize a página e tente de novo.':e.code?'Não deu certo ('+e.code+').':e.message)};
+const isOpen=g=>!g.score&&Date.now()<g.start-CLOSE;
+const result=g=>!g.score?null:g.score[0]>g.score[1]?0:g.score[0]<g.score[1]?2:1;
+const optName=(g,i)=>[g.a,'Empate',g.b][i];
+const me=()=>user;
+const isAdmin=()=>admin;
+
+/* dados ao vivo */
+function paint(){
+  const a=document.activeElement;
+  if(a&&['INPUT','TEXTAREA'].includes(a.tagName))return;
+  if(tab==='admin'&&[...document.querySelectorAll('#app textarea,#nt,#torneio,#ta,#tb')].some(e=>e.value))return;
+  render();
+}
+const list=s=>s.docs.map(d=>({id:d.id,...d.data()}));
+const watch=(ref,fn)=>onSnapshot(ref,s=>{fn(s);paint()},err);
+function start(){
+watch(collection(fs,'games'),s=>db.games=list(s).map(g=>({id:g.id,t:g.torneio,a:g.a,b:g.b,start:g.inicio.toMillis(),odds:g.odds,score:g.gols})).sort((a,b)=>a.start-b.start));
+watch(collection(fs,'news'),s=>db.news=list(s).sort((a,b)=>b.criado-a.criado));
+watch(collection(fs,'users'),s=>{db.rank=list(s);user=db.rank.find(u=>u.id===uid)||null});
+watch(doc(fs,'config','main'),s=>db.odd=s.data()?.odd||2.5);
+let stopBets=null;
+onAuthStateChanged(auth,async u=>{
+  stopBets?.();stopBets=null;uid=u?.uid||null;db.bets=[];admin=false;
+  user=db.rank.find(x=>x.id===uid)||null;
+  if(u){
+    stopBets=watch(query(collection(fs,'bets'),where('user','==',uid)),s=>db.bets=list(s));
+    try{admin=(await getDoc(doc(fs,'admins',uid))).exists()}catch(e){err(e)}
+  }
+  render();
+});
+}
+
+/* conta: o telefone vira um identificador interno, sem confirmação */
+function login_id(){
+  let d=val('fone').replace(/\D/g,'');
+  if((d.length===12||d.length===13)&&d.startsWith('55'))d=d.slice(2);
+  return d.length===10||d.length===11?d+'@lance-final-c7a26.firebaseapp.com':null;
+}
+async function profile(name){
+  const ref=doc(fs,'users',auth.currentUser.uid);
+  if(!(await getDoc(ref)).exists())await setDoc(ref,{name,saldo:1000,ganho:0,acertos:0});
+}
+async function register(){
+  const name=val('name'),id=login_id(),pass=$('pass').value;
+  if(name.length<2||!id||pass.length<6)return toast('Preencha nome, telefone com DDD e senha com 6 ou mais caracteres.');
+  try{
+    const c=await createUserWithEmailAndPassword(auth,id,pass);
+    await updateProfile(c.user,{displayName:name});await profile(name);toast('Conta criada!');
+  }catch(e){e.code==='auth/email-already-in-use'?toast('Esse telefone já tem conta.'):err(e)}
+}
+async function login(){
+  const id=login_id();
+  if(!id)return toast('Digite o telefone com DDD.');
+  try{
+    const c=await signInWithEmailAndPassword(auth,id,$('pass').value);
+    await profile(c.user.displayName||'Jogador');
+  }catch(e){e.code==='auth/invalid-credential'?toast('Telefone ou senha errados.'):err(e)}
+}
+async function logout(){await signOut(auth);tab='apostar';render()}
+
+/* apostas */
+async function bet(gid){
+  const g=db.games.find(g=>g.id===gid),v=Math.round(Number(val('v_'+gid))*100)/100,i=pick[gid];
+  if(busy)return;
+  if(i===undefined)return toast('Escolha um resultado.');
+  if(!(v>=1))return toast('Aposta mínima: 1 moeda.');
+  if(!isOpen(g))return toast('Apostas encerradas para este jogo.');
+  const shownOdd=g.odds[i],key=gid+'_'+uid;
+  busy=true;
+  try{
+    await runTransaction(fs,async t=>{
+      const ur=doc(fs,'users',uid),gr=doc(fs,'games',gid);
+      const u=(await t.get(ur)).data(),x=(await t.get(gr)).data();
+      if(x.odds[i]!==shownOdd)throw new Error('A odd mudou. Confira e aposte de novo.');
+      if(v>u.saldo)throw new Error('Saldo insuficiente.');
+      t.set(doc(fs,'bets',key),{game:gid,user:uid,opt:i,valor:v,odd:shownOdd});
+      t.update(ur,{saldo:u.saldo-v,ultima:key});
+      t.update(gr,{odds:x.odds.map((o,k)=>Math.round(Math.min(10,Math.max(1.1,o*(k===i?0.92:1.05)))*100)/100),ult:uid});
+    });
+    delete pick[gid];toast('Aposta registrada!');document.activeElement.blur();render();
+  }catch(e){err(e)}
+  busy=false;
+}
+
+/* admin (as regras do banco também conferem) */
+async function done(p,msg){try{await p();render();toast(msg);return true}catch(e){err(e);return false}}
+const row=(t,a,b,start,odds)=>({torneio:t,a,b,inicio:Timestamp.fromMillis(start),odds,gols:null});
+function addGame(){
+  const t=val('torneio'),a=val('ta'),b=val('tb'),start=new Date(val('hora')).getTime();
+  const odds=['o0','o1','o2'].map(i=>Number(val(i))||db.odd);
+  if(!t||!a||!b||!start)return toast('Preencha torneio, horário e os dois times.');
+  if(odds.some(o=>o<1.1||o>10))return toast('Odds entre 1,10 e 10.');
+  done(async()=>{await addDoc(collection(fs,'games'),row(t,a,b,start,odds));['torneio','ta','tb'].forEach(i=>$(i).value='')},'Jogo publicado!');
+}
+// grava o placar e paga os vencedores de uma vez; não paga duas vezes
+async function pay(id,gols){
+  const win=gols[0]>gols[1]?0:gols[0]<gols[1]?2:1;
+  const bets=list(await getDocs(query(collection(fs,'bets'),where('game','==',id)))).filter(b=>b.opt===win);
+  await runTransaction(fs,async t=>{
+    const gr=doc(fs,'games',id);
+    if((await t.get(gr)).data().gols)throw new Error('Esse jogo já tem placar.');
+    t.update(gr,{gols});
+    for(const b of bets){
+      const p=Math.round(b.valor*b.odd*100)/100;
+      t.update(doc(fs,'users',b.user),{saldo:increment(p),ganho:increment(Math.round((p-b.valor)*100)/100),acertos:increment(1)});
+    }
+  });
+}
+function setScore(id){
+  const x=val('sa_'+id),y=val('sb_'+id),g=db.games.find(g=>g.id===id);
+  if(!/^\d+$/.test(x)||!/^\d+$/.test(y))return toast('Informe os dois placares.');
+  if(Date.now()<g.start)return toast('O jogo ainda não começou.');
+  if(confirm(`Confirmar ${g.a} ${x} x ${y} ${g.b}? Não dá para mudar depois.`))done(()=>pay(id,[+x,+y]),'Placar salvo e prêmios pagos.');
+}
+function delGame(id){
+  const g=db.games.find(g=>g.id===id);
+  if(!confirm(g.score?'Tirar este jogo da lista?':'Excluir o jogo e devolver as apostas?'))return;
+  done(async()=>{
+    const bets=list(await getDocs(query(collection(fs,'bets'),where('game','==',id))));
+    await runTransaction(fs,async t=>{
+      const gr=doc(fs,'games',id),x=(await t.get(gr)).data();
+      for(const b of bets){if(!x.gols)t.update(doc(fs,'users',b.user),{saldo:increment(b.valor)});t.delete(doc(fs,'bets',b.id))}
+      t.delete(gr);
+    });
+  },'Jogo excluído.');
+}
+async function importGames(){
+  let items;try{items=JSON.parse(val('imp'));if(!Array.isArray(items))throw 0}catch(e){return toast('Texto inválido. Cole a lista como recebeu.')}
+  done(async()=>{
+    for(const x of items){
+      const start=new Date(x.horario).getTime();
+      if(!x.torneio||!x.timeA||!x.timeB||!start)continue;
+      let g=db.games.find(g=>g.a===x.timeA&&g.b===x.timeB&&g.start===start),id=g?.id;
+      if(!g)id=(await addDoc(collection(fs,'games'),row(x.torneio,x.timeA,x.timeB,start,[db.odd,db.odd,db.odd]))).id;
+      const s=x.placar;
+      if(Array.isArray(s)&&s.length===2&&s.every(n=>Number.isInteger(n)&&n>=0)&&!g?.score&&Date.now()>=start)await pay(id,s);
+    }
+    $('imp').value='';
+  },'Lista importada.');
+}
+function setDefault(){const o=Number(val('def'));if(o<1.1||o>10)return toast('Use um valor entre 1,10 e 10.');done(()=>setDoc(doc(fs,'config','main'),{odd:o}),'Odd padrão salva.')}
+function shrink(file){return new Promise((ok,no)=>{const img=new Image(),url=URL.createObjectURL(file);img.onload=()=>{const k=Math.min(1,900/img.width),c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);ok(c.toDataURL('image/jpeg',.75))};img.onerror=no;img.src=url})}
+async function addNews(){
+  const titulo=val('nt'),texto=val('nx'),file=$('ni').files[0];
+  if(!titulo||!texto)return toast('Escreva o título e o texto.');
+  let img=null;try{if(file)img=await shrink(file)}catch(e){return toast('Não consegui ler a imagem.')}
+  if(img&&img.length>900000)return toast('Imagem grande demais. Escolha outra.');
+  done(async()=>{await addDoc(collection(fs,'news'),{titulo,texto,img,criado:Date.now()});$('nt').value='';$('nx').value=''},'Notícia publicada!');
+}
+function delNews(id){if(confirm('Excluir a notícia?'))done(()=>deleteDoc(doc(fs,'news',id)),'Notícia excluída.')}
+function accountView(){
+  if(uid)return '';
+  return `<div class="card"><div class="row"><button class="${mode==='entrar'?'':'sec'}" onclick="setMode('entrar')">Entrar</button><button class="${mode==='criar'?'':'sec'}" onclick="setMode('criar')">Criar conta</button></div><br>
+  ${mode==='criar'?'<label>Nome de jogador</label><input id="name" maxlength="24">':''}
+  <label>Telefone com DDD</label><input id="fone" type="tel" placeholder="11 91234-5678"><label>Senha (anote, não há recuperação)</label><input id="pass" type="password">
+  <button onclick="${mode==='criar'?'register':'login'}()">${mode==='criar'?'Criar conta':'Entrar'}</button></div>`;
+}
+function gameCard(g){
+  const u=me(),mine=u&&db.bets.find(b=>b.game===g.id),open=isOpen(g),can=open&&u&&!mine;
+  return `<div class="card"><div class="row"><span class="mut">🏆 ${esc(g.t)} · ${when(g.start)}</span></div>
+  <span class="tag" data-timer="${g.id}">${status(g)}</span>
+  <div class="teams">${esc(g.a)} ${g.score?`<span class="gold">${g.score[0]} x ${g.score[1]}</span>`:'x'} ${esc(g.b)}</div>
+  <div class="row">${g.odds.map((o,i)=>`<button class="odd ${pick[g.id]===i?'sel':''}" ${can?'':'disabled'} onclick="choose('${g.id}',${i},this)">${esc(optName(g,i))}<b>${o.toFixed(2)}</b></button>`).join('')}</div>
+  ${mine?`<p>✅ Sua aposta: <b>${money(mine.valor)}</b> em ${esc(optName(g,mine.opt))} (odd ${Number(mine.odd).toFixed(2)}) ${g.score?(result(g)===mine.opt?`<span class="gold">— ganhou ${money(mine.valor*mine.odd)}</span>`:'— não foi dessa vez'):''}</p>`:''}
+  ${can?`<div class="row" style="margin-top:10px"><input id="v_${g.id}" type="number" min="1" placeholder="Quanto quer apostar?" style="margin:0"><button onclick="bet('${g.id}')">Apostar</button></div>`:''}</div>`;
+}
+function choose(id,i,el){pick[id]=i;[...el.parentNode.children].forEach(c=>c.classList.toggle('sel',c===el))}
+function status(g){
+  if(g.score)return 'Finalizado';
+  const left=g.start-CLOSE-Date.now();
+  if(left<=0)return '🔒 Apostas encerradas';
+  const s=Math.floor(left/1000),h=Math.floor(s/3600);
+  return `🟢 Fecha em ${h}h ${Math.floor(s/60)%60}min ${s%60}s`;
+}
+const views={
+  apostar(){const list=[...db.games].sort((a,b)=>!!a.score-!!b.score||a.start-b.start);return accountView()+(list.map(gameCard).join('')||'<div class="card mut">Nenhum jogo publicado ainda.</div>')},
+  ranking(){const r=[...db.rank].sort((a,b)=>b.ganho-a.ganho||b.saldo-a.saldo);return `<div class="card"><h2>🏅 Ranking (${r.length} jogadores)</h2><table><tr><th>#</th><th>Jogador</th><th>Já ganhou</th><th>Saldo</th><th>Acertos</th></tr>${r.map((x,i)=>`<tr><td>${['🥇','🥈','🥉'][i]||i+1}</td><td>${esc(x.name)}</td><td class="gold">${money(x.ganho)}</td><td>${money(x.saldo)}</td><td>${x.acertos}</td></tr>`).join('')}</table></div>`},
+  jornal(){return db.news.map(n=>`<article class="card"><h2 style="margin-top:0">${esc(n.titulo)}</h2><div class="mut">${when(n.criado)}</div><p style="white-space:pre-wrap">${esc(n.texto)}</p>${n.img?`<img src="${esc(n.img)}" alt="">`:''}${isAdmin()?`<br><button class="danger" onclick="delNews('${n.id}')">Excluir</button>`:''}</article>`).join('')||'<div class="card mut">O jornal ainda não tem notícias.</div>'},
+  admin(){return `<div class="card"><h2 style="margin-top:0">➕ Novo jogo</h2><label>Torneio</label><input id="torneio"><label>Data e horário</label><input id="hora" type="datetime-local">
+  <div class="row"><input id="ta" placeholder="Time A"><input id="tb" placeholder="Time B"></div>
+  <label>Odds: Time A / Empate / Time B</label><div class="row">${[0,1,2].map(i=>`<input id="o${i}" type="number" step="0.01" value="${db.odd}">`).join('')}</div><button onclick="addGame()">Publicar jogo</button></div>
+  <div class="card"><h2 style="margin-top:0">⚙️ Odd padrão</h2><div class="row"><input id="def" type="number" step="0.01" value="${db.odd}"><button onclick="setDefault()">Salvar</button></div></div>
+  <div class="card"><h2 style="margin-top:0">📥 Importar jogos e placares</h2><p class="mut">Cole aqui a lista que o Claude preparar para você.</p><textarea id="imp" rows="4" placeholder='[{"torneio":"Copa","horario":"2026-12-06T16:00","timeA":"Azul","timeB":"Verde","placar":null}]'></textarea><button onclick="importGames()">Importar</button></div>
+  <div class="card"><h2 style="margin-top:0">🔢 Placares</h2>${db.games.map(g=>`<p><b>${esc(g.a)} x ${esc(g.b)}</b> <span class="mut">${when(g.start)}</span></p><div class="row"><input id="sa_${g.id}" type="number" min="0" value="${g.score?g.score[0]:''}" style="margin:0"><input id="sb_${g.id}" type="number" min="0" value="${g.score?g.score[1]:''}" style="margin:0"><button onclick="setScore('${g.id}')">Salvar</button><button class="danger" onclick="delGame('${g.id}')">Excluir</button></div>`).join('')||'<span class="mut">Sem jogos.</span>'}</div>
+  <div class="card"><h2 style="margin-top:0">📰 Publicar no jornal</h2><input id="nt" placeholder="Título"><textarea id="nx" rows="4" placeholder="Texto da notícia"></textarea><label>Imagem (opcional)</label><input id="ni" type="file" accept="image/*"><button onclick="addNews()">Publicar</button></div>`}
+};
+let shown='';
+const openKey=()=>db.games.map(g=>+isOpen(g)).join('');
+function render(){
+  if(tab==='admin'&&!isAdmin())tab='apostar';
+  const keep=[...document.querySelectorAll('#app input:not([type=file]),#app textarea')].map(e=>[e.id,e.value]);
+  const tabs=[['apostar','🎯 Apostar'],['ranking','🏅 Ranking'],['jornal','📰 Jornal']];if(isAdmin())tabs.push(['admin','🛠️ Admin']);
+  $('nav').innerHTML=tabs.map(([k,n])=>`<button class="${tab===k?'on':''}" onclick="setTab('${k}')">${n}</button>`).join('');
+  const mine=user;
+  $('who').innerHTML=user?`<span>${esc(user.name)}<br><span class="gold">${mine?money(mine.saldo):''}</span></span><button class="sec" onclick="logout()">Sair</button>`:'';
+  $('app').innerHTML=views[tab]();shown=openKey();
+  if(tab==='apostar')for(const [id,v] of keep){if($(id))$(id).value=v}
+}
+setInterval(()=>{
+  if(tab==='apostar'&&openKey()!==shown)return render();
+  document.querySelectorAll('[data-timer]').forEach(e=>{const g=db.games.find(g=>g.id==e.dataset.timer);if(g)e.textContent=status(g)});
+},1000);
+// os botões da página precisam enxergar estas funções
+Object.assign(window,{register,login,logout,bet,choose,addGame,setScore,delGame,importGames,setDefault,addNews,delNews,render,setMode:m=>{mode=m;render()},setTab:t=>{tab=t;render()}});
+render();
+start();
+</script>
+</body>
+</html>
