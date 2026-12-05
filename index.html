@@ -31,6 +31,7 @@ img{max-width:100%;border-radius:12px;margin-top:8px}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px 4px;border-bottom:1px solid var(--line);font-size:.92rem}
 .warn{border-color:var(--gold)}
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--txt);color:#111;padding:10px 16px;border-radius:10px;display:none;width:max-content;max-width:90%}
+summary{cursor:pointer;font-weight:800;font-size:1.05rem;list-style:none}summary::-webkit-details-marker{display:none}summary::after{content:'▾';float:right}details[open]>summary::after{content:'▴'}
 </style>
 </head>
 <body>
@@ -231,7 +232,7 @@ function status(g){
   return `🟢 Fecha em ${h}h ${Math.floor(s/60)%60}min ${s%60}s`;
 }
 const views={
-  apostar(){const list=[...db.games].sort((a,b)=>!!a.score-!!b.score||a.start-b.start);return accountView()+(list.map(gameCard).join('')||'<div class="card mut">Nenhum jogo publicado ainda.</div>')},
+  apostar(){return accountView()+`<input id="q" type="search" placeholder="🔎 Buscar time ou torneio" value="${esc(search)}" oninput="doSearch(this.value)"><div id="games">${gamesList()}</div>`},
   ranking(){const r=[...db.rank].sort((a,b)=>b.ganho-a.ganho||b.saldo-a.saldo);return `<div class="card"><h2>🏅 Ranking (${r.length} jogadores)</h2><table><tr><th>#</th><th>Jogador</th><th>Já ganhou</th><th>Saldo</th><th>Acertos</th></tr>${r.map((x,i)=>`<tr><td>${['🥇','🥈','🥉'][i]||i+1}</td><td>${esc(x.name)}</td><td class="gold">${money(x.ganho)}</td><td>${money(x.saldo)}</td><td>${x.acertos}</td></tr>`).join('')}</table></div>`},
   jornal(){return db.news.map(n=>`<article class="card"><h2 style="margin-top:0">${esc(n.titulo)}</h2><div class="mut">${when(n.criado)}</div><p style="white-space:pre-wrap">${esc(n.texto)}</p>${n.img?`<img src="${esc(n.img)}" alt="">`:''}${isAdmin()?`<br><button class="danger" onclick="delNews('${n.id}')">Excluir</button>`:''}</article>`).join('')||'<div class="card mut">O jornal ainda não tem notícias.</div>'},
   admin(){return `<div class="card"><h2 style="margin-top:0">➕ Novo jogo</h2><label>Torneio</label><input id="torneio"><label>Data e horário</label><input id="hora" type="datetime-local">
@@ -242,6 +243,21 @@ const views={
   <div class="card"><h2 style="margin-top:0">🔢 Placares</h2>${db.games.map(g=>`<p><b>${esc(g.a)} x ${esc(g.b)}</b> <span class="mut">${when(g.start)}</span></p><div class="row"><input id="sa_${g.id}" type="number" min="0" value="${g.score?g.score[0]:''}" style="margin:0"><input id="sb_${g.id}" type="number" min="0" value="${g.score?g.score[1]:''}" style="margin:0"><button onclick="setScore('${g.id}')">Salvar</button><button class="danger" onclick="delGame('${g.id}')">Excluir</button></div>`).join('')||'<span class="mut">Sem jogos.</span>'}</div>
   <div class="card"><h2 style="margin-top:0">📰 Publicar no jornal</h2><input id="nt" placeholder="Título"><textarea id="nx" rows="4" placeholder="Texto da notícia"></textarea><label>Imagem (opcional)</label><input id="ni" type="file" accept="image/*"><button onclick="addNews()">Publicar</button></div>`}
 };
+let search='';const opened=new Set();
+const plain=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+function gamesList(){
+  const f=plain(search),groups=new Map();
+  const found=db.games.filter(g=>plain(g.t+' '+g.a+' x '+g.b).includes(f)).sort((a,b)=>!!a.score-!!b.score||a.start-b.start);
+  for(const g of found){const k=g.t.trim();if(!groups.has(k))groups.set(k,[]);groups.get(k).push(g)}
+  return [...groups].map(([k,l])=>`<details data-t="${esc(k)}" ${f||opened.has(k)?'open':''} ontoggle="keepOpen(this)"><summary class="card">🏆 ${esc(k)} <span class="tag">${l.length} jogo(s)</span></summary>${l.map(gameCard).join('')}</details>`).join('')
+    ||`<div class="card mut">${f?'Nenhum jogo encontrado.':'Nenhum jogo publicado ainda.'}</div>`;
+}
+function doSearch(v){
+  const typed=[...document.querySelectorAll('#games input')].map(e=>[e.id,e.value]);
+  search=v;$('games').innerHTML=gamesList();
+  for(const [id,x] of typed)if($(id))$(id).value=x;
+}
+function keepOpen(d){if(!search)d.open?opened.add(d.dataset.t):opened.delete(d.dataset.t)}
 let shown='';
 const openKey=()=>db.games.map(g=>+isOpen(g)).join('');
 function render(){
@@ -259,7 +275,7 @@ setInterval(()=>{
   document.querySelectorAll('[data-timer]').forEach(e=>{const g=db.games.find(g=>g.id==e.dataset.timer);if(g)e.textContent=status(g)});
 },1000);
 // os botões da página precisam enxergar estas funções
-Object.assign(window,{register,login,logout,bet,choose,addGame,setScore,delGame,importGames,setDefault,addNews,delNews,render,setMode:m=>{mode=m;render()},setTab:t=>{tab=t;render()}});
+Object.assign(window,{doSearch,keepOpen,register,login,logout,bet,choose,addGame,setScore,delGame,importGames,setDefault,addNews,delNews,render,setMode:m=>{mode=m;render()},setTab:t=>{tab=t;render()}});
 render();
 start();
 </script>
