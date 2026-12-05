@@ -49,7 +49,7 @@ const auth=getAuth(app), fs=getFirestore(app);
 const CLOSE=10*60*1000;
 let db={games:[],bets:[],news:[],rank:[],odd:2.5}, user=null, admin=false, uid=null;
 let tab='apostar', mode='entrar', pick={}, busy=false;
-let phones={};
+let phones={}, editing=null;
 const $=id=>document.getElementById(id);
 const val=id=>$(id).value.trim();
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -226,11 +226,35 @@ function playersCard(){
 function setDefault(){const o=Number(val('def'));if(o<1.1||o>10)return toast('Use um valor entre 1,10 e 10.');done(()=>setDoc(doc(fs,'config','main'),{odd:o}),'Odd padrão salva.')}
 function shrink(file){return new Promise((ok,no)=>{const img=new Image(),url=URL.createObjectURL(file);img.onload=()=>{const k=Math.min(1,900/img.width),c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);ok(c.toDataURL('image/jpeg',.75))};img.onerror=no;img.src=url})}
 async function addNews(){
-  const titulo=val('nt'),texto=val('nx'),file=$('ni').files[0];
+  const titulo=val('nt'),texto=val('nx'),file=$('ni').files[0],criado=val('nd')?new Date(val('nd')).getTime():Date.now(),id=editing;
   if(!titulo||!texto)return toast('Escreva o título e o texto.');
-  let img=null;try{if(file)img=await shrink(file)}catch(e){return toast('Não consegui ler a imagem.')}
+  let img=db.news.find(n=>n.id===id)?.img||null;
+  try{if(file)img=await shrink(file)}catch(e){return toast('Não consegui ler a imagem.')}
   if(img&&img.length>900000)return toast('Imagem grande demais. Escolha outra.');
-  done(async()=>{await addDoc(collection(fs,'news'),{titulo,texto,img,criado:Date.now()});$('nt').value='';$('nx').value=''},'Notícia publicada!');
+  const data={titulo,texto,img,criado};
+  done(async()=>{id?await setDoc(doc(fs,'news',id),data):await addDoc(collection(fs,'news'),data);editing=null;['nt','nx','nd'].forEach(i=>$(i).value='')},id?'Notícia atualizada!':'Notícia publicada!');
+}
+const localTime=t=>new Date(t-new Date(t).getTimezoneOffset()*60000).toISOString().slice(0,16);
+function editNews(id){
+  const n=db.news.find(n=>n.id===id);if(!n)return;
+  editing=id;render();
+  $('nt').value=n.titulo;$('nx').value=n.texto;$('nd').value=localTime(n.criado);$('nt').scrollIntoView();
+}
+function cancelEdit(){editing=null;['nt','nx','nd'].forEach(i=>$(i).value='');render()}
+function importNews(){
+  let items;try{items=JSON.parse(val('nj'));if(!Array.isArray(items)||!items.every(x=>x.titulo&&x.texto))throw 0}catch(e){return toast('Texto inválido. Cole a notícia como recebeu.')}
+  done(async()=>{
+    for(const x of items){
+      const criado=new Date(x.data).getTime()||Date.now();
+      if(!db.news.some(n=>n.titulo===x.titulo&&n.criado===criado))await addDoc(collection(fs,'news'),{titulo:String(x.titulo),texto:String(x.texto),img:null,criado});
+    }
+    $('nj').value='';
+  },'Jornal atualizado!');
+}
+function newsCards(){
+  return `<div class="card"><h2 style="margin-top:0">📰 ${editing?'Editar notícia':'Publicar no jornal'}</h2><input id="nt" placeholder="Título"><label>Data e horário (vazio = agora)</label><input id="nd" type="datetime-local"><textarea id="nx" rows="6" placeholder="Informação completa"></textarea><label>Imagem (opcional)</label><input id="ni" type="file" accept="image/*"><div class="row"><button onclick="addNews()">${editing?'Salvar notícia':'Publicar'}</button>${editing?'<button class="sec" onclick="cancelEdit()">Cancelar</button>':''}</div></div>
+  <div class="card"><h2 style="margin-top:0">⚡ Colar notícia pronta</h2><textarea id="nj" rows="4" placeholder="Cole aqui o texto que o Claude preparar"></textarea><button onclick="importNews()">Publicar</button></div>
+  <div class="card"><h2 style="margin-top:0">🗂️ Notícias publicadas (${db.news.length})</h2>${db.news.map(n=>`<p><b>${esc(n.titulo)}</b> <span class="mut">${when(n.criado)}</span></p><div class="row"><button class="sec" onclick="editNews('${n.id}')">Editar</button><button class="danger" onclick="delNews('${n.id}')">Excluir</button></div>`).join('')||'<span class="mut">Nenhuma ainda.</span>'}</div>`;
 }
 function delNews(id){if(confirm('Excluir a notícia?'))done(()=>deleteDoc(doc(fs,'news',id)),'Notícia excluída.')}
 function accountView(){
@@ -267,7 +291,7 @@ const views={
   <div class="card"><h2 style="margin-top:0">⚙️ Odd padrão</h2><div class="row"><input id="def" type="number" step="0.01" value="${db.odd}"><button onclick="setDefault()">Salvar</button></div></div>
   <div class="card"><h2 style="margin-top:0">📥 Importar jogos e placares</h2><p class="mut">Cole aqui a lista que o Claude preparar para você.</p><textarea id="imp" rows="4" placeholder='[{"torneio":"Copa","horario":"2026-12-06T16:00","timeA":"Azul","timeB":"Verde","placar":null}]'></textarea><button onclick="importGames()">Importar</button></div>
   <div class="card"><h2 style="margin-top:0">🔢 Placares</h2>${db.games.map(g=>`<p><b>${esc(g.a)} x ${esc(g.b)}</b> <span class="mut">${when(g.start)}</span></p><div class="row"><input id="sa_${g.id}" type="number" min="0" value="${g.score?g.score[0]:''}" style="margin:0"><input id="sb_${g.id}" type="number" min="0" value="${g.score?g.score[1]:''}" style="margin:0"><button onclick="setScore('${g.id}')">Salvar</button><button class="danger" onclick="delGame('${g.id}')">Excluir</button></div>`).join('')||'<span class="mut">Sem jogos.</span>'}</div>
-  <div class="card"><h2 style="margin-top:0">📰 Publicar no jornal</h2><input id="nt" placeholder="Título"><textarea id="nx" rows="4" placeholder="Texto da notícia"></textarea><label>Imagem (opcional)</label><input id="ni" type="file" accept="image/*"><button onclick="addNews()">Publicar</button></div>`}
+  `+newsCards()}
 };
 let search='';const opened=new Set();
 const plain=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
@@ -301,7 +325,7 @@ setInterval(()=>{
   document.querySelectorAll('[data-timer]').forEach(e=>{const g=db.games.find(g=>g.id==e.dataset.timer);if(g)e.textContent=status(g)});
 },1000);
 // os botões da página precisam enxergar estas funções
-Object.assign(window,{setCoins,delUser,doSearch,keepOpen,register,login,logout,bet,choose,addGame,setScore,delGame,importGames,setDefault,addNews,delNews,render,setMode:m=>{mode=m;render()},setTab:t=>{tab=t;render()}});
+Object.assign(window,{editNews,cancelEdit,importNews,setCoins,delUser,doSearch,keepOpen,register,login,logout,bet,choose,addGame,setScore,delGame,importGames,setDefault,addNews,delNews,render,setMode:m=>{mode=m;render()},setTab:t=>{tab=t;render()}});
 render();
 start();
 </script>
