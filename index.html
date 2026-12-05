@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow:wght@500;700;800&family=Permanent+Marker&display=swap" rel="stylesheet">
 <title>Palpite da Galera</title>
 <style>
 :root{--bg:#0b1220;--card:#141e33;--line:#26344f;--txt:#eef3ff;--mut:#93a3c0;--green:#2ee59d;--gold:#ffc857;--red:#ff6b7a}
@@ -33,10 +34,37 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px 4px;
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--txt);color:#111;padding:10px 16px;border-radius:10px;display:none;width:max-content;max-width:90%}
 summary{cursor:pointer;font-weight:800;font-size:1.05rem;list-style:none}summary::-webkit-details-marker{display:none}summary::after{content:'▾';float:right}details[open]>summary::after{content:'▴'}
 .score{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;background:#0d1628}.line{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0;font-weight:700}.line input{width:72px;flex:none;margin:0;text-align:center}.line b{width:72px;text-align:center}
+
+/* visual novo */
+:root{--bg:#07090a;--card:#111517;--line:#242c2f;--txt:#f6f8f7;--mut:#8d9a95;--green:#55ff1f;--gold:#b8ff5c;--red:#ff4d5e}
+body{font-family:Barlow,system-ui,sans-serif;background:radial-gradient(ellipse at 50% -10%,#1f3a1a,var(--bg) 55%) fixed;padding-bottom:90px}
+.logo{font-weight:400;line-height:.9;transform:rotate(-3deg)}
+.logo b{display:block;font:400 2.1rem Anton,Impact,sans-serif;letter-spacing:1px;text-shadow:3px 3px 0 #000}
+.logo span{display:block;font:1.35rem 'Permanent Marker',cursive;color:var(--green);text-shadow:2px 2px 0 #000}
+h2{font-family:Anton,Impact,sans-serif;font-weight:400;letter-spacing:.6px;text-transform:uppercase}
+#who{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 8px 6px 14px}#who:empty{display:none}
+nav{position:fixed;bottom:0;left:0;right:0;max-width:none;justify-content:center;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:#0b0e0ff2;border-top:2px solid var(--green);z-index:5}
+nav button{flex:1;max-width:220px;background:transparent}
+button{border-radius:12px;color:#061500;text-transform:uppercase;letter-spacing:.4px;font-weight:800}
+button:active{transform:scale(.97)}
+.card{border-radius:18px;box-shadow:0 10px 24px #0008}
+input,textarea,select{background:#0a0d0e;border-radius:12px}input:focus,textarea:focus{outline:2px solid var(--green);border-color:transparent}
+.teams{font:400 1.35rem Anton,Impact,sans-serif;letter-spacing:.5px;text-transform:uppercase}
+.odd{background:#0a0d0e;text-transform:none}.odd b{font:400 1.45rem Anton,Impact,sans-serif;color:var(--green)}
+.odd.sel{background:var(--green);border-color:var(--green);color:#061500}.odd.sel b{color:#061500}
+.score,.line input{background:#0a0d0e}
+summary.card{border-left:6px solid var(--green)}
+.tag{background:#1d2a1a;color:var(--gold)}
+.periods{margin-bottom:14px}.periods>*{min-width:70px;padding:10px 4px;font-size:.85rem}
+.podium{display:flex;align-items:flex-end;justify-content:center;gap:8px;margin-bottom:14px}
+.place{flex:1;max-width:200px;min-width:0;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:16px 16px 6px 6px;padding:12px 6px;overflow-wrap:anywhere}
+.place b,.place span{display:block}.medal{font-size:2rem}.p1{padding-bottom:36px;border-color:var(--green);box-shadow:0 0 22px #55ff1f40}.p2{padding-bottom:22px}
+tr.eu td{background:#55ff1f1a}
+#toast{bottom:96px;z-index:6;background:var(--green);font-weight:700}
 </style>
 </head>
 <body>
-<header><h1>⚽ Palpite da <span>Galera</span></h1><div id="who" class="row"></div></header>
+<header><h1 class="logo"><b>PALPITE</b><span>DA GALERA</span></h1><div id="who" class="row"></div></header>
 <nav id="nav"></nav>
 <main id="app"></main>
 <div id="toast"></div>
@@ -50,7 +78,7 @@ const auth=getAuth(app), fs=getFirestore(app);
 const CLOSE=10*60*1000;
 let db={games:[],bets:[],rank:[],odd:2.5}, user=null, admin=false, uid=null;
 let tab='apostar', mode='entrar', pick={}, busy=false;
-let phones={}, section='Novo jogo';
+let period='dia', phones={}, section='Novo jogo';
 const SECTIONS=[['Novo jogo','➕'],['Importar','📥'],['Odd padrão','⚙️'],['Placares','🔢'],['Jogadores','👥']];
 // mostra só os cartões da sub-aba escolhida, sem apagar o que foi digitado nas outras
 function showSection(name){
@@ -86,7 +114,7 @@ function paint(){
 const list=s=>s.docs.map(d=>({id:d.id,...d.data()}));
 const watch=(ref,fn)=>onSnapshot(ref,s=>{fn(s);paint()},err);
 function start(){
-watch(collection(fs,'games'),s=>db.games=list(s).map(g=>({id:g.id,t:g.torneio,a:g.a,b:g.b,start:g.inicio.toMillis(),odds:g.odds,score:g.gols})).sort((a,b)=>a.start-b.start));
+watch(collection(fs,'games'),s=>{db.games=list(s).map(g=>({id:g.id,t:g.torneio,a:g.a,b:g.b,start:g.inicio.toMillis(),odds:g.odds,score:g.gols,premios:g.premios||null,hidden:!!g.oculto})).sort((a,b)=>a.start-b.start);backfill()});
 watch(collection(fs,'users'),s=>{db.rank=list(s);user=db.rank.find(u=>u.id===uid)||null});
 watch(doc(fs,'config','main'),s=>db.odd=s.data()?.odd||2.5);
 let stopBets=null,stopPhones=null;
@@ -102,7 +130,7 @@ onAuthStateChanged(auth,async u=>{
     try{admin=(await getDoc(doc(fs,'admins',uid))).exists()}catch(e){err(e)}
     if(admin)stopPhones=watch(collection(fs,'phones'),s=>phones=Object.fromEntries(list(s).map(x=>[x.id,x.fone])));
   }
-  render();
+  backfill();render();
 });
 }
 
@@ -175,12 +203,27 @@ async function pay(id,gols){
   await runTransaction(fs,async t=>{
     const gr=doc(fs,'games',id);
     if((await t.get(gr)).data().gols)throw new Error('Esse jogo já tem placar.');
-    t.update(gr,{gols});
+    const premios={};
+    for(const b of bets)premios[b.user]=Math.round((Math.round(b.valor*b.odd*100)/100-b.valor)*100)/100;
+    t.update(gr,{gols,premios});
     for(const b of bets){
       const p=Math.round(b.valor*b.odd*100)/100;
       t.update(doc(fs,'users',b.user),{saldo:increment(p),ganho:increment(Math.round((p-b.valor)*100)/100),acertos:increment(1)});
     }
   });
+}
+// completa os jogos finalizados antes do ranking por período (só o admin consegue)
+const filled=new Set();
+async function backfill(){
+  if(!admin)return;
+  for(const g of db.games.filter(g=>g.score&&!g.premios&&!filled.has(g.id))){
+    filled.add(g.id);
+    try{
+      const win=result(g),premios={};
+      for(const b of list(await getDocs(query(collection(fs,'bets'),where('game','==',g.id)))))if(b.opt===win)premios[b.user]=Math.round((b.valor*b.odd-b.valor)*100)/100;
+      await runTransaction(fs,async t=>t.update(doc(fs,'games',g.id),{premios}));
+    }catch(e){filled.delete(g.id);console.error(e)}
+  }
 }
 function setScore(id){
   const x=val('sa_'+id),y=val('sb_'+id),g=db.games.find(g=>g.id===id);
@@ -191,6 +234,7 @@ function setScore(id){
 function delGame(id){
   const g=db.games.find(g=>g.id===id);
   if(!confirm(g.score?'Tirar este jogo da lista?':'Excluir o jogo e devolver as apostas?'))return;
+  if(g.score)return done(async()=>{await backfill();await runTransaction(fs,async t=>t.update(doc(fs,'games',id),{oculto:true}))},'Jogo tirado da lista.');
   done(async()=>{
     const bets=list(await getDocs(query(collection(fs,'bets'),where('game','==',id))));
     await runTransaction(fs,async t=>{
@@ -231,9 +275,26 @@ function delUser(id){
     });
   },'Jogador excluído.');
 }
+const PERIODS=[['dia','Diário'],['semana','Semanal'],['mes','Mensal'],['geral','Geral']];
+// o período vale pela data do jogo; a semana começa na segunda
+function since(k){
+  const d=new Date();d.setHours(0,0,0,0);
+  if(k==='semana')d.setDate(d.getDate()-(d.getDay()+6)%7);
+  if(k==='mes')d.setDate(1);
+  return d.getTime();
+}
+function rankRows(k){
+  const games=k==='geral'?[]:db.games.filter(g=>g.premios&&g.start>=since(k));
+  return db.rank.map(u=>{
+    let won=u.ganho,hits=u.acertos;
+    if(k!=='geral'){won=0;hits=0;for(const g of games)if(u.id in g.premios){won+=g.premios[u.id];hits++}}
+    return {id:u.id,name:u.name,saldo:u.saldo,won:Math.round(won*100)/100,hits};
+  }).sort((a,b)=>b.won-a.won||b.hits-a.hits||a.name.localeCompare(b.name));
+}
+function setPeriod(k){period=k;render()}
 function scoresCard(){
   const now=Date.now();
-  const groups=[['⏳ Esperando placar',db.games.filter(g=>!g.score&&g.start<=now)],['🕒 Ainda não começaram',db.games.filter(g=>!g.score&&g.start>now)],['✅ Finalizados',db.games.filter(g=>g.score)]];
+  const groups=[['⏳ Esperando placar',db.games.filter(g=>!g.score&&g.start<=now)],['🕒 Ainda não começaram',db.games.filter(g=>!g.score&&g.start>now)],['✅ Finalizados',db.games.filter(g=>g.score&&!g.hidden)]];
   const item=g=>{
     const wait=!g.score&&g.start<=now;
     const team=(name,id,i)=>`<div class="line"><span>${esc(name)}</span>${wait?`<input id="${id}_${g.id}" type="number" inputmode="numeric" min="0" placeholder="-">`:`<b class="gold">${g.score?g.score[i]:'-'}</b>`}</div>`;
@@ -271,7 +332,13 @@ function status(g){
 }
 const views={
   apostar(){return accountView()+`<input id="q" type="search" placeholder="🔎 Buscar time ou torneio" value="${esc(search)}" oninput="doSearch(this.value)"><div id="games">${gamesList()}</div>`},
-  ranking(){const r=[...db.rank].sort((a,b)=>b.ganho-a.ganho||b.saldo-a.saldo);return `<div class="card"><h2>🏅 Ranking (${r.length} jogadores)</h2><table><tr><th>#</th><th>Jogador</th><th>Já ganhou</th><th>Saldo</th><th>Acertos</th></tr>${r.map((x,i)=>`<tr><td>${['🥇','🥈','🥉'][i]||i+1}</td><td>${esc(x.name)}</td><td class="gold">${money(x.ganho)}</td><td>${money(x.saldo)}</td><td>${x.acertos}</td></tr>`).join('')}</table></div>`},
+  ranking(){
+    const r=rankRows(period),top=r.slice(0,3);
+    const empty=period!=='geral'&&!r.some(x=>x.hits);
+    return `<div class="row periods">${PERIODS.map(([k,n])=>`<button class="${period===k?'':'sec'}" onclick="setPeriod('${k}')">${n}</button>`).join('')}</div>
+    ${empty?'<div class="card mut">Ninguém ganhou neste período ainda.</div>':`<div class="podium">${[1,0,2].filter(i=>top[i]&&(top[i].won>0||period==='geral')).map(i=>`<div class="place p${i+1}"><div class="medal">${['🥇','🥈','🥉'][i]}</div><b>${esc(top[i].name)}</b><span class="gold">${money(top[i].won)}</span></div>`).join('')}</div>`}
+    <div class="card"><h2 style="margin-top:0">${r.length} jogadores</h2><table><tr><th>#</th><th>Jogador</th><th>Ganhou</th><th>Acertos</th>${period==='geral'?'<th>Saldo</th>':''}</tr>${r.map((x,i)=>`<tr class="${x.id===uid?'eu':''}"><td>${i+1}</td><td>${esc(x.name)}</td><td class="gold">${money(x.won)}</td><td>${x.hits}</td>${period==='geral'?`<td>${money(x.saldo)}</td>`:''}</tr>`).join('')}</table></div>`;
+  },
   admin(){return playersCard()+`<div class="card"><h2 style="margin-top:0">➕ Novo jogo</h2><label>Torneio</label><input id="torneio"><label>Data e horário</label><input id="hora" type="datetime-local">
   <div class="row"><input id="ta" placeholder="Time A"><input id="tb" placeholder="Time B"></div>
   <label>Odds: Time A / Empate / Time B</label><div class="row">${[0,1,2].map(i=>`<input id="o${i}" type="number" step="0.01" value="${db.odd}">`).join('')}</div><button onclick="addGame()">Publicar jogo</button></div>
@@ -283,7 +350,7 @@ let search='';const opened=new Set();
 const plain=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 function gamesList(){
   const f=plain(search),groups=new Map();
-  const found=db.games.filter(g=>plain(g.t+' '+g.a+' x '+g.b).includes(f)).sort((a,b)=>!!a.score-!!b.score||a.start-b.start);
+  const found=db.games.filter(g=>!g.hidden&&plain(g.t+' '+g.a+' x '+g.b).includes(f)).sort((a,b)=>!!a.score-!!b.score||a.start-b.start);
   for(const g of found){const k=g.t.trim();if(!groups.has(k))groups.set(k,[]);groups.get(k).push(g)}
   return [...groups].map(([k,l])=>`<details data-t="${esc(k)}" ${f||opened.has(k)?'open':''} ontoggle="keepOpen(this)"><summary class="card">🏆 ${esc(k)} <span class="tag">${l.length} jogo(s)</span></summary>${l.map(gameCard).join('')}</details>`).join('')
     ||`<div class="card mut">${f?'Nenhum jogo encontrado.':'Nenhum jogo publicado ainda.'}</div>`;
@@ -315,7 +382,7 @@ setInterval(()=>{
   document.querySelectorAll('[data-timer]').forEach(e=>{const g=db.games.find(g=>g.id==e.dataset.timer);if(g)e.textContent=status(g)});
 },1000);
 // os botões da página precisam enxergar estas funções
-Object.assign(window,{showSection,setCoins,delUser,doSearch,keepOpen,register,login,logout,bet,choose,addGame,setScore,delGame,importGames,setDefault,render,setMode:m=>{mode=m;render()},setTab:t=>{tab=t;render()}});
+Object.assign(window,{setPeriod,showSection,setCoins,delUser,doSearch,keepOpen,register,login,logout,bet,choose,addGame,setScore,delGame,importGames,setDefault,render,setMode:m=>{mode=m;render()},setTab:t=>{tab=t;render()}});
 render();
 start();
 </script>
