@@ -49,6 +49,7 @@ const auth=getAuth(app), fs=getFirestore(app);
 const CLOSE=10*60*1000;
 let db={games:[],bets:[],news:[],rank:[],odd:2.5}, user=null, admin=false, uid=null;
 let tab='apostar', mode='entrar', pick={}, busy=false;
+let phones={};
 const $=id=>document.getElementById(id);
 const val=id=>$(id).value.trim();
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -77,13 +78,18 @@ watch(collection(fs,'games'),s=>db.games=list(s).map(g=>({id:g.id,t:g.torneio,a:
 watch(collection(fs,'news'),s=>db.news=list(s).sort((a,b)=>b.criado-a.criado));
 watch(collection(fs,'users'),s=>{db.rank=list(s);user=db.rank.find(u=>u.id===uid)||null});
 watch(doc(fs,'config','main'),s=>db.odd=s.data()?.odd||2.5);
-let stopBets=null;
+let stopBets=null,stopPhones=null;
 onAuthStateChanged(auth,async u=>{
-  stopBets?.();stopBets=null;uid=u?.uid||null;db.bets=[];admin=false;
+  stopBets?.();stopBets=null;stopPhones?.();stopPhones=null;phones={};uid=u?.uid||null;db.bets=[];admin=false;
   user=db.rank.find(x=>x.id===uid)||null;
   if(u){
+    try{
+      if((await getDoc(doc(fs,'banned',u.uid))).exists()){await signOut(auth);return toast('Essa conta foi removida pelo administrador.')}
+      await setDoc(doc(fs,'phones',u.uid),{fone:u.email.split('@')[0]});
+    }catch(e){err(e)}
     stopBets=watch(query(collection(fs,'bets'),where('user','==',uid)),s=>db.bets=list(s));
     try{admin=(await getDoc(doc(fs,'admins',uid))).exists()}catch(e){err(e)}
+    if(admin)stopPhones=watch(collection(fs,'phones'),s=>phones=Object.fromEntries(list(s).map(x=>[x.id,x.fone])));
   }
   render();
 });
@@ -197,6 +203,26 @@ async function importGames(){
     $('imp').value='';
   },'Lista importada.');
 }
+function setCoins(id){
+  const v=val('c_'+id),n=Math.round(Number(v)*100)/100;
+  if(v===''||!(n>=0&&n<=1e9))return toast('Digite uma quantidade de moedas válida.');
+  done(()=>runTransaction(fs,async t=>t.update(doc(fs,'users',id),{saldo:n})),'Moedas alteradas.');
+}
+function delUser(id){
+  const u=db.rank.find(u=>u.id===id);
+  if(id===uid||!u||!confirm(`Excluir ${u.name}? As apostas dessa pessoa serão apagadas e a conta bloqueada.`))return;
+  done(async()=>{
+    const bets=list(await getDocs(query(collection(fs,'bets'),where('user','==',id))));
+    await runTransaction(fs,async t=>{
+      t.set(doc(fs,'banned',id),{nome:u.name});
+      for(const b of bets)t.delete(doc(fs,'bets',b.id));
+      t.delete(doc(fs,'users',id));t.delete(doc(fs,'phones',id));
+    });
+  },'Jogador excluído.');
+}
+function playersCard(){
+  return `<div class="card"><h2 style="margin-top:0">👥 Jogadores (${db.rank.length})</h2>${[...db.rank].sort((a,b)=>a.name.localeCompare(b.name)).map(u=>`<p><b>${esc(u.name)}</b> <span class="mut">📱 ${esc(phones[u.id]||'aparece quando a pessoa abrir o site')}</span></p><div class="row"><input id="c_${u.id}" type="number" min="0" value="${u.saldo}" style="margin:0"><button onclick="setCoins('${u.id}')">Salvar moedas</button>${u.id===uid?'':`<button class="danger" onclick="delUser('${u.id}')">Excluir</button>`}</div>`).join('')}</div>`;
+}
 function setDefault(){const o=Number(val('def'));if(o<1.1||o>10)return toast('Use um valor entre 1,10 e 10.');done(()=>setDoc(doc(fs,'config','main'),{odd:o}),'Odd padrão salva.')}
 function shrink(file){return new Promise((ok,no)=>{const img=new Image(),url=URL.createObjectURL(file);img.onload=()=>{const k=Math.min(1,900/img.width),c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);ok(c.toDataURL('image/jpeg',.75))};img.onerror=no;img.src=url})}
 async function addNews(){
@@ -235,7 +261,7 @@ const views={
   apostar(){return accountView()+`<input id="q" type="search" placeholder="🔎 Buscar time ou torneio" value="${esc(search)}" oninput="doSearch(this.value)"><div id="games">${gamesList()}</div>`},
   ranking(){const r=[...db.rank].sort((a,b)=>b.ganho-a.ganho||b.saldo-a.saldo);return `<div class="card"><h2>🏅 Ranking (${r.length} jogadores)</h2><table><tr><th>#</th><th>Jogador</th><th>Já ganhou</th><th>Saldo</th><th>Acertos</th></tr>${r.map((x,i)=>`<tr><td>${['🥇','🥈','🥉'][i]||i+1}</td><td>${esc(x.name)}</td><td class="gold">${money(x.ganho)}</td><td>${money(x.saldo)}</td><td>${x.acertos}</td></tr>`).join('')}</table></div>`},
   jornal(){return db.news.map(n=>`<article class="card"><h2 style="margin-top:0">${esc(n.titulo)}</h2><div class="mut">${when(n.criado)}</div><p style="white-space:pre-wrap">${esc(n.texto)}</p>${n.img?`<img src="${esc(n.img)}" alt="">`:''}${isAdmin()?`<br><button class="danger" onclick="delNews('${n.id}')">Excluir</button>`:''}</article>`).join('')||'<div class="card mut">O jornal ainda não tem notícias.</div>'},
-  admin(){return `<div class="card"><h2 style="margin-top:0">➕ Novo jogo</h2><label>Torneio</label><input id="torneio"><label>Data e horário</label><input id="hora" type="datetime-local">
+  admin(){return playersCard()+`<div class="card"><h2 style="margin-top:0">➕ Novo jogo</h2><label>Torneio</label><input id="torneio"><label>Data e horário</label><input id="hora" type="datetime-local">
   <div class="row"><input id="ta" placeholder="Time A"><input id="tb" placeholder="Time B"></div>
   <label>Odds: Time A / Empate / Time B</label><div class="row">${[0,1,2].map(i=>`<input id="o${i}" type="number" step="0.01" value="${db.odd}">`).join('')}</div><button onclick="addGame()">Publicar jogo</button></div>
   <div class="card"><h2 style="margin-top:0">⚙️ Odd padrão</h2><div class="row"><input id="def" type="number" step="0.01" value="${db.odd}"><button onclick="setDefault()">Salvar</button></div></div>
@@ -275,7 +301,7 @@ setInterval(()=>{
   document.querySelectorAll('[data-timer]').forEach(e=>{const g=db.games.find(g=>g.id==e.dataset.timer);if(g)e.textContent=status(g)});
 },1000);
 // os botões da página precisam enxergar estas funções
-Object.assign(window,{doSearch,keepOpen,register,login,logout,bet,choose,addGame,setScore,delGame,importGames,setDefault,addNews,delNews,render,setMode:m=>{mode=m;render()},setTab:t=>{tab=t;render()}});
+Object.assign(window,{setCoins,delUser,doSearch,keepOpen,register,login,logout,bet,choose,addGame,setScore,delGame,importGames,setDefault,addNews,delNews,render,setMode:m=>{mode=m;render()},setTab:t=>{tab=t;render()}});
 render();
 start();
 </script>
