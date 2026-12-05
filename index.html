@@ -61,6 +61,8 @@ summary.card{border-left:6px solid var(--green)}
 .place b,.place span{display:block}.medal{font-size:2rem}.p1{padding-bottom:36px;border-color:var(--green);box-shadow:0 0 22px #55ff1f40}.p2{padding-bottom:22px}
 tr.eu td{background:#55ff1f1a}
 #toast{bottom:96px;z-index:6;background:var(--green);font-weight:700}
+.bet{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;margin-top:8px;border-radius:12px;background:#0a0d0e;border-left:4px solid}.bet>b{text-align:right;font-size:.9rem}.bet.win{border-color:var(--green)}.win>b{color:var(--green)}.bet.lose{border-color:var(--red)}.lose>b{color:var(--red)}
+nav{gap:4px;padding-left:6px;padding-right:6px}nav button{font-size:.68rem;padding:9px 2px;min-width:0}
 </style>
 </head>
 <body>
@@ -114,7 +116,7 @@ function paint(){
 const list=s=>s.docs.map(d=>({id:d.id,...d.data()}));
 const watch=(ref,fn)=>onSnapshot(ref,s=>{fn(s);paint()},err);
 function start(){
-watch(collection(fs,'games'),s=>{db.games=list(s).map(g=>({id:g.id,t:g.torneio,a:g.a,b:g.b,start:g.inicio.toMillis(),odds:g.odds,score:g.gols,premios:g.premios||null,hidden:!!g.oculto})).sort((a,b)=>a.start-b.start);backfill()});
+watch(collection(fs,'games'),s=>{db.games=list(s).map(g=>({id:g.id,t:g.torneio,a:g.a,b:g.b,start:g.inicio.toMillis(),odds:g.odds,score:g.gols,premios:g.premios||null,resumo:g.resumo||null,hidden:!!g.oculto})).sort((a,b)=>a.start-b.start);backfill()});
 watch(collection(fs,'users'),s=>{db.rank=list(s);user=db.rank.find(u=>u.id===uid)||null});
 watch(doc(fs,'config','main'),s=>db.odd=s.data()?.odd||2.5);
 let stopBets=null,stopPhones=null;
@@ -199,29 +201,32 @@ function addGame(){
 // grava o placar e paga os vencedores de uma vez; não paga duas vezes
 async function pay(id,gols){
   const win=gols[0]>gols[1]?0:gols[0]<gols[1]?2:1;
-  const bets=list(await getDocs(query(collection(fs,'bets'),where('game','==',id)))).filter(b=>b.opt===win);
+  const all=list(await getDocs(query(collection(fs,'bets'),where('game','==',id))));
+  const bets=all.filter(b=>b.opt===win);
   await runTransaction(fs,async t=>{
     const gr=doc(fs,'games',id);
     if((await t.get(gr)).data().gols)throw new Error('Esse jogo já tem placar.');
     const premios={};
     for(const b of bets)premios[b.user]=Math.round((Math.round(b.valor*b.odd*100)/100-b.valor)*100)/100;
-    t.update(gr,{gols,premios});
+    t.update(gr,{gols,premios,resumo:resumoDe(all)});
     for(const b of bets){
       const p=Math.round(b.valor*b.odd*100)/100;
       t.update(doc(fs,'users',b.user),{saldo:increment(p),ganho:increment(Math.round((p-b.valor)*100)/100),acertos:increment(1)});
     }
   });
 }
+// resumo público das apostas, gravado só depois do placar
+const resumoDe=bets=>Object.fromEntries(bets.map(b=>[b.user,{opt:b.opt,valor:b.valor,odd:b.odd}]));
 // completa os jogos finalizados antes do ranking por período (só o admin consegue)
 const filled=new Set();
 async function backfill(){
   if(!admin)return;
-  for(const g of db.games.filter(g=>g.score&&!g.premios&&!filled.has(g.id))){
+  for(const g of db.games.filter(g=>g.score&&(!g.premios||!g.resumo)&&!filled.has(g.id))){
     filled.add(g.id);
     try{
-      const win=result(g),premios={};
-      for(const b of list(await getDocs(query(collection(fs,'bets'),where('game','==',g.id)))))if(b.opt===win)premios[b.user]=Math.round((b.valor*b.odd-b.valor)*100)/100;
-      await runTransaction(fs,async t=>t.update(doc(fs,'games',g.id),{premios}));
+      const win=result(g),premios={},all=list(await getDocs(query(collection(fs,'bets'),where('game','==',g.id))));
+      for(const b of all)if(b.opt===win)premios[b.user]=Math.round((b.valor*b.odd-b.valor)*100)/100;
+      await runTransaction(fs,async t=>t.update(doc(fs,'games',g.id),{premios,resumo:resumoDe(all)}));
     }catch(e){filled.delete(g.id);console.error(e)}
   }
 }
@@ -339,6 +344,25 @@ const views={
     ${empty?'<div class="card mut">Ninguém ganhou neste período ainda.</div>':`<div class="podium">${[1,0,2].filter(i=>top[i]&&(top[i].won>0||period==='geral')).map(i=>`<div class="place p${i+1}"><div class="medal">${['🥇','🥈','🥉'][i]}</div><b>${esc(top[i].name)}</b><span class="gold">${money(top[i].won)}</span></div>`).join('')}</div>`}
     <div class="card"><h2 style="margin-top:0">${r.length} jogadores</h2><table><tr><th>#</th><th>Jogador</th><th>Ganhou</th><th>Acertos</th>${period==='geral'?'<th>Saldo</th>':''}</tr>${r.map((x,i)=>`<tr class="${x.id===uid?'eu':''}"><td>${i+1}</td><td>${esc(x.name)}</td><td class="gold">${money(x.won)}</td><td>${x.hits}</td>${period==='geral'?`<td>${money(x.saldo)}</td>`:''}</tr>`).join('')}</table></div>`;
   },
+  resultados(){
+    const days=new Map();
+    for(const g of [...db.games].sort((a,b)=>b.start-a.start)){
+      const d=new Date(g.start).toLocaleDateString('pt-BR',{weekday:'long',day:'2-digit',month:'2-digit'});
+      if(!days.has(d))days.set(d,[]);days.get(d).push(g);
+    }
+    return [...days].map(([d,games])=>{
+      const left=games.filter(g=>!g.score).length;
+      if(left)return `<div class="card"><h2 style="margin-top:0">🔒 ${d}</h2><p class="mut">A lista aparece quando todos os jogos terminarem. Falta o placar de ${left} de ${games.length}.</p></div>`;
+      const items=[...games].reverse().map(g=>{
+        const rows=db.rank.filter(u=>g.resumo&&u.id in g.resumo).map(u=>{
+          const b=g.resumo[u.id],won=b.opt===result(g);
+          return `<div class="bet ${won?'win':'lose'}"><div><b>${esc(u.name)}</b><div class="mut">Apostou ${money(b.valor)} em ${esc(optName(g,b.opt))}</div></div><b>${won?'✅ Ganhou '+money(b.valor*b.odd-b.valor):'❌ Perdeu '+money(b.valor)}</b></div>`;
+        }).join('');
+        return `<div class="card"><div class="mut">🏆 ${esc(g.t)}</div><div class="teams">${esc(g.a)} <span class="gold">${g.score[0]} x ${g.score[1]}</span> ${esc(g.b)}</div>${rows||`<p class="mut">${g.resumo?'Ninguém apostou neste jogo.':'Lista ainda sendo preparada pelo admin.'}</p>`}</div>`;
+      }).join('');
+      return `<h2>📋 ${d}</h2>${items}`;
+    }).join('')||'<div class="card mut">Nenhum jogo ainda.</div>';
+  },
   admin(){return playersCard()+`<div class="card"><h2 style="margin-top:0">➕ Novo jogo</h2><label>Torneio</label><input id="torneio"><label>Data e horário</label><input id="hora" type="datetime-local">
   <div class="row"><input id="ta" placeholder="Time A"><input id="tb" placeholder="Time B"></div>
   <label>Odds: Time A / Empate / Time B</label><div class="row">${[0,1,2].map(i=>`<input id="o${i}" type="number" step="0.01" value="${db.odd}">`).join('')}</div><button onclick="addGame()">Publicar jogo</button></div>
@@ -366,7 +390,7 @@ const openKey=()=>db.games.map(g=>+isOpen(g)).join('');
 function render(){
   if(tab==='admin'&&!isAdmin())tab='apostar';
   const keep=[...document.querySelectorAll('#app input:not([type=file]),#app textarea')].map(e=>[e.id,e.value]);
-  const tabs=[['apostar','🎯 Apostar'],['ranking','🏅 Ranking']];if(isAdmin())tabs.push(['admin','🛠️ Admin']);
+  const tabs=[['apostar','🎯 Apostar'],['ranking','🏅 Ranking'],['resultados','📋 Resultados']];if(isAdmin())tabs.push(['admin','🛠️ Admin']);
   $('nav').innerHTML=tabs.map(([k,n])=>`<button class="${tab===k?'on':''}" onclick="setTab('${k}')">${n}</button>`).join('');
   const mine=user;
   $('who').innerHTML=user?`<span>${esc(user.name)}<br><span class="gold">${mine?money(mine.saldo):''}</span></span><button class="sec" onclick="logout()">Sair</button>`:'';
