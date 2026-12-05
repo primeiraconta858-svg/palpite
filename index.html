@@ -49,7 +49,18 @@ const auth=getAuth(app), fs=getFirestore(app);
 const CLOSE=10*60*1000;
 let db={games:[],bets:[],news:[],rank:[],odd:2.5}, user=null, admin=false, uid=null;
 let tab='apostar', mode='entrar', pick={}, busy=false;
-let phones={}, editing=null;
+let phones={}, editing=null, section='Novo jogo';
+const SECTIONS=[['Novo jogo','➕'],['Importar','📥'],['Odd padrão','⚙️'],['Placares','🔢'],['Jogadores','👥'],['Jornal','📰']];
+// mostra só os cartões da sub-aba escolhida, sem apagar o que foi digitado nas outras
+function showSection(name){
+  section=name;
+  for(const c of document.querySelectorAll('#app > .card')){
+    const h=c.querySelector('h2').textContent;
+    const k=h.includes('Novo jogo')?'Novo jogo':h.includes('Importar')?'Importar':h.includes('Odd')?'Odd padrão':h.includes('Placares')?'Placares':h.includes('Jogadores')?'Jogadores':'Jornal';
+    c.style.display=k===name?'':'none';
+  }
+  for(const b of document.querySelectorAll('#sub button'))b.className=b.dataset.s===name?'':'sec';
+}
 const $=id=>document.getElementById(id);
 const val=id=>$(id).value.trim();
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -318,6 +329,10 @@ function render(){
   const mine=user;
   $('who').innerHTML=user?`<span>${esc(user.name)}<br><span class="gold">${mine?money(mine.saldo):''}</span></span><button class="sec" onclick="logout()">Sair</button>`:'';
   $('app').innerHTML=views[tab]();shown=openKey();
+  if(tab==='admin'){
+    $('app').insertAdjacentHTML('afterbegin',`<div id="sub" class="row" style="margin-bottom:14px">${SECTIONS.map(([n,i])=>`<button data-s="${n}" onclick="showSection('${n}')">${i} ${n}</button>`).join('')}</div>`);
+    showSection(section);
+  }
   if(tab==='apostar')for(const [id,v] of keep){if($(id))$(id).value=v}
 }
 setInterval(()=>{
@@ -325,7 +340,7 @@ setInterval(()=>{
   document.querySelectorAll('[data-timer]').forEach(e=>{const g=db.games.find(g=>g.id==e.dataset.timer);if(g)e.textContent=status(g)});
 },1000);
 // os botões da página precisam enxergar estas funções
-Object.assign(window,{editNews,cancelEdit,importNews,setCoins,delUser,doSearch,keepOpen,register,login,logout,bet,choose,addGame,setScore,delGame,importGames,setDefault,addNews,delNews,render,setMode:m=>{mode=m;render()},setTab:t=>{tab=t;render()}});
+Object.assign(window,{showSection,editNews,cancelEdit,importNews,setCoins,delUser,doSearch,keepOpen,register,login,logout,bet,choose,addGame,setScore,delGame,importGames,setDefault,addNews,delNews,render,setMode:m=>{mode=m;render()},setTab:t=>{tab=t;render()}});
 render();
 start();
 </script>
