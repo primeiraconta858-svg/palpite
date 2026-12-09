@@ -64,6 +64,8 @@ tr.eu td{background:#55ff1f1a}
 .bet{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;margin-top:8px;border-radius:12px;background:#0a0d0e;border-left:4px solid}.bet>b{text-align:right;font-size:.9rem}.bet.win{border-color:var(--green)}.win>b{color:var(--green)}.bet.lose{border-color:var(--red)}.lose>b{color:var(--red)}
 nav{gap:4px;padding-left:6px;padding-right:6px}nav button{font-size:.68rem;padding:9px 2px;min-width:0}
 .game{overflow:hidden}
+.cover.photo{background:linear-gradient(135deg,color-mix(in srgb,var(--c1) 72%,transparent),color-mix(in srgb,var(--c2) 38%,transparent)),var(--img) center/cover}
+.cvrow{border:1px solid var(--line);border-radius:14px;padding:10px;margin-bottom:12px;background:#0a0d0e}.cvrow .cover{margin:0 0 10px;border-radius:10px}
 .cover{position:relative;overflow:hidden;margin:-16px -16px 12px;min-height:92px;padding:14px 16px;display:flex;align-items:flex-end;background:radial-gradient(circle at 50% 120%,transparent 46px,#ffffff30 47px 49px,transparent 50px),linear-gradient(#ffffff30,#ffffff30) 50% 100%/2px 70% no-repeat,repeating-linear-gradient(90deg,#ffffff0d 0 32px,transparent 32px 64px),linear-gradient(135deg,var(--c1),var(--c2))}
 .cover::after{content:'';position:absolute;inset:0;background:linear-gradient(transparent 35%,#000a)}
 .cover span{position:relative;z-index:1;font:400 1.5rem Anton,Impact,sans-serif;letter-spacing:1px;text-transform:uppercase;color:#fff;text-shadow:2px 2px 0 #0008}
@@ -83,16 +85,16 @@ import {getFirestore,collection,doc,getDoc,getDocs,setDoc,addDoc,deleteDoc,onSna
 const app=initializeApp({apiKey:"AIzaSyAVaDgfNZ_fuVCkczNkGZljMUkddzePngo",authDomain:"lance-final-c7a26.firebaseapp.com",projectId:"lance-final-c7a26",storageBucket:"lance-final-c7a26.firebasestorage.app",messagingSenderId:"361666704840",appId:"1:361666704840:web:2375e3e61a461e0743bcfd"});
 const auth=getAuth(app), fs=getFirestore(app);
 const CLOSE=10*60*1000;
-let db={games:[],bets:[],rank:[],odd:2.5}, user=null, admin=false, uid=null;
+let db={covers:{},games:[],bets:[],rank:[],odd:2.5}, user=null, admin=false, uid=null;
 let tab='apostar', mode='entrar', pick={}, busy=false;
 let period='dia', phones={}, section='Novo jogo';
-const SECTIONS=[['Novo jogo','➕'],['Importar','📥'],['Odd padrão','⚙️'],['Placares','🔢'],['Jogadores','👥']];
+const SECTIONS=[['Novo jogo','➕'],['Importar','📥'],['Odd padrão','⚙️'],['Placares','🔢'],['Jogadores','👥'],['Capas','🖼️']];
 // mostra só os cartões da sub-aba escolhida, sem apagar o que foi digitado nas outras
 function showSection(name){
   section=name;
   for(const c of document.querySelectorAll('#app > .card')){
     const h=c.querySelector('h2').textContent;
-    const k=h.includes('Novo jogo')?'Novo jogo':h.includes('Importar')?'Importar':h.includes('Odd')?'Odd padrão':h.includes('Placares')?'Placares':'Jogadores';
+    const k=h.includes('Novo jogo')?'Novo jogo':h.includes('Importar')?'Importar':h.includes('Odd')?'Odd padrão':h.includes('Placares')?'Placares':h.includes('Capas')?'Capas':'Jogadores';
     c.style.display=k===name?'':'none';
   }
   for(const b of document.querySelectorAll('#sub button'))b.className=b.dataset.s===name?'':'sec';
@@ -123,7 +125,7 @@ const watch=(ref,fn)=>onSnapshot(ref,s=>{fn(s);paint()},err);
 function start(){
 watch(collection(fs,'games'),s=>{db.games=list(s).map(g=>({id:g.id,t:g.torneio,a:g.a,b:g.b,start:g.inicio.toMillis(),odds:g.odds,score:g.gols,premios:g.premios||null,resumo:g.resumo||null,hidden:!!g.oculto})).sort((a,b)=>a.start-b.start);backfill()});
 watch(collection(fs,'users'),s=>{db.rank=list(s);user=db.rank.find(u=>u.id===uid)||null});
-watch(doc(fs,'config','main'),s=>db.odd=s.data()?.odd||2.5);
+watch(collection(fs,'config'),s=>{db.covers={};for(const d of list(s)){if(d.id==='main')db.odd=d.odd||2.5;else if(d.id.startsWith('capa_')&&d.img)db.covers[d.id.slice(5)]=d.img}});
 let stopBets=null,stopPhones=null;
 onAuthStateChanged(auth,async u=>{
   stopBets?.();stopBets=null;stopPhones?.();stopPhones=null;phones={};uid=u?.uid||null;db.bets=[];admin=false;
@@ -312,6 +314,18 @@ function scoresCard(){
   };
   return `<div class="card"><h2 style="margin-top:0">🔢 Placares</h2>${groups.map(([n,l])=>`<h2>${n} (${l.length})</h2>${l.map(item).join('')||'<p class="mut">Nenhum jogo.</p>'}`).join('')}</div>`;
 }
+function shrink(file){return new Promise((ok,no)=>{const img=new Image(),url=URL.createObjectURL(file);img.onload=()=>{const k=Math.min(1,800/img.width),c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);ok(c.toDataURL('image/jpeg',.72))};img.onerror=no;img.src=url})}
+async function saveCover(i){
+  const name=COVERS[i][0],f=$('cf_'+i).files[0];
+  if(!f)return toast('Escolha uma foto primeiro.');
+  let img;try{img=await shrink(f)}catch(e){return toast('Não consegui ler a imagem.')}
+  if(img.length>800000)return toast('Imagem grande demais.');
+  done(()=>setDoc(doc(fs,'config','capa_'+name),{img}),'Capa salva: '+name);
+}
+function delCover(i){done(()=>deleteDoc(doc(fs,'config','capa_'+COVERS[i][0])),'Capa removida.')}
+function coversCard(){
+  return `<div class="card"><h2 style="margin-top:0">🖼️ Capas</h2><p class="mut">Envie a foto de cada competição. Ela fica de fundo, com as cores do torneio por cima.</p>${COVERS.map((c,i)=>`<div class="cvrow">${cover(c[0])}<input id="cf_${i}" type="file" accept="image/*"><div class="row"><button onclick="saveCover(${i})">Salvar capa</button>${db.covers[c[0]]?`<button class="danger" onclick="delCover(${i})">Remover</button>`:''}</div></div>`).join('')}</div>`;
+}
 function playersCard(){
   return `<div class="card"><h2 style="margin-top:0">👥 Jogadores (${db.rank.length})</h2>${[...db.rank].sort((a,b)=>a.name.localeCompare(b.name)).map(u=>`<p><b>${esc(u.name)}</b> <span class="mut">📱 ${esc(phones[u.id]||'aparece quando a pessoa abrir o site')}</span></p><div class="row"><input id="c_${u.id}" type="number" min="0" value="${u.saldo}" style="margin:0"><button onclick="setCoins('${u.id}')">Salvar moedas</button>${u.id===uid?'':`<button class="danger" onclick="delUser('${u.id}')">Excluir</button>`}</div>`).join('')}</div>`;
 }
@@ -324,10 +338,11 @@ function accountView(){
   <button onclick="${mode==='criar'?'register':'login'}()">${mode==='criar'?'Criar conta':'Entrar'}</button></div>`;
 }
 // capas próprias (só cores e desenho, sem logos oficiais). A ordem importa na busca pelo nome.
-const COVERS=[['Copa do Brasil','copa do brasil','#046b38','#d8b400','🏆'],['Brasileirão','brasileir','#0a7a3b','#0b3d91','🇧🇷'],['Libertadores','libertadores','#17120a','#a8801f','🌎'],['Sul-Americana','sul-american|sulamerican','#0a1f4d','#00877a','🌎'],['Champions League','champions','#050b3a','#2447c9','⚽'],['Europa League','europa league|liga europa','#1c0f05','#d2640a','🌍'],['Premier League','premier','#2a0845','#8e2de2','⚽'],['La Liga','la ?liga|laliga|espanhol','#7a0c1e','#f0752b','🇪🇸'],['Bundesliga','bundesliga|alemao','#3b0000','#d90f1f','🇩🇪'],['Ligue 1','ligue|frances','#071a33','#0f8f9c','🇫🇷'],['Primeira Liga','primeira liga|portugu','#06402b','#a31621','🇵🇹'],['Eredivisie','eredivisie|holand','#7a2e00','#ff8a00','🇳🇱'],['Liga Saudita','saudi','#033d24','#11a05a','🇸🇦'],['Serie A','serie a|italiano','#032b5c','#0092d6','🇮🇹'],['Copa do Mundo','mundo|mundial','#4a0626','#b8862b','🌐']];
+const COVERS=[['Copa do Brasil','copa do brasil','#0b6b2f','#f2c200','🏆'],['Brasileirão','brasileir','#0a6a35','#f5d000','🇧🇷'],['Libertadores','libertadores','#0b0b0b','#c9a227','🌎'],['Sul-Americana','sul-american|sulamerican','#0a2a6b','#12a8a0','🌎'],['Champions League','champions','#06104a','#3f6bff','⚽'],['Europa League','europa league|liga europa','#1a1208','#f26a10','🌍'],['Premier League','premier','#37003c','#00d97a','⚽'],['La Liga','la ?liga|laliga|espanhol','#1b1b1b','#e8202a','🇪🇸'],['Bundesliga','bundesliga|alemao','#b00014','#2a2a2a','🇩🇪'],['Ligue 1','ligue|frances','#0b1d3a','#d7e020','🇫🇷'],['Primeira Liga','primeira liga|portugu','#0a5a35','#c8102e','🇵🇹'],['Eredivisie','eredivisie|holand','#e86a00','#1b1b1b','🇳🇱'],['Liga Saudita','saudi','#055a35','#14a85f','🇸🇦'],['Serie A','serie a|italiano','#0a3a7a','#0b95dc','🇮🇹'],['Copa do Mundo','mundo|mundial','#5a0a2c','#c79a2e','🌐']];
 function cover(name){
   const c=COVERS.find(c=>new RegExp(c[1]).test(plain(name)))||['','','#123018','#2f6b1f','⚽'];
-  return `<div class="cover" style="--c1:${c[2]};--c2:${c[3]}"><span>${esc(name)}</span><i>${c[4]}</i></div>`;
+  const img=db.covers[c[0]||'x'];
+  return `<div class="cover ${img?'photo':''}" style="--c1:${c[2]};--c2:${c[3]}${img?`;--img:url('${img}')`:''}"><span>${esc(name)}</span><i>${c[4]}</i></div>`;
 }
 function otherField(){$('outro').hidden=$('torneio').value!=='Outro'}
 function gameCard(g){
@@ -376,7 +391,7 @@ const views={
       return `<h2>📋 ${d}</h2>${items}`;
     }).join('')||'<div class="card mut">Nenhum jogo ainda.</div>';
   },
-  admin(){return playersCard()+`<div class="card"><h2 style="margin-top:0">➕ Novo jogo</h2><label>Torneio</label><select id="torneio" onchange="otherField()"><option value="">Escolha a competição</option>${COVERS.map(c=>`<option>${c[0]}</option>`).join('')}<option>Outro</option></select><input id="outro" placeholder="Nome da competição" hidden><label>Data e horário</label><input id="hora" type="datetime-local">
+  admin(){return playersCard()+coversCard()+`<div class="card"><h2 style="margin-top:0">➕ Novo jogo</h2><label>Torneio</label><select id="torneio" onchange="otherField()"><option value="">Escolha a competição</option>${COVERS.map(c=>`<option>${c[0]}</option>`).join('')}<option>Outro</option></select><input id="outro" placeholder="Nome da competição" hidden><label>Data e horário</label><input id="hora" type="datetime-local">
   <div class="row"><input id="ta" placeholder="Time A"><input id="tb" placeholder="Time B"></div>
   <label>Odds: Time A / Empate / Time B</label><div class="row">${[0,1,2].map(i=>`<input id="o${i}" type="number" step="0.01" value="${db.odd}">`).join('')}</div><button onclick="addGame()">Publicar jogo</button></div>
   <div class="card"><h2 style="margin-top:0">⚙️ Odd padrão</h2><div class="row"><input id="def" type="number" step="0.01" value="${db.odd}"><button onclick="setDefault()">Salvar</button></div></div>
@@ -419,7 +434,7 @@ setInterval(()=>{
   document.querySelectorAll('[data-timer]').forEach(e=>{const g=db.games.find(g=>g.id==e.dataset.timer);if(g)e.textContent=status(g)});
 },1000);
 // os botões da página precisam enxergar estas funções
-Object.assign(window,{otherField,setPeriod,showSection,setCoins,delUser,doSearch,keepOpen,register,login,logout,bet,choose,addGame,setScore,delGame,importGames,setDefault,render,setMode:m=>{mode=m;render()},setTab:t=>{tab=t;render()}});
+Object.assign(window,{saveCover,delCover,otherField,setPeriod,showSection,setCoins,delUser,doSearch,keepOpen,register,login,logout,bet,choose,addGame,setScore,delGame,importGames,setDefault,render,setMode:m=>{mode=m;render()},setTab:t=>{tab=t;render()}});
 render();
 start();
 </script>
